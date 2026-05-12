@@ -450,7 +450,7 @@ def conversation_to_html(meta: dict, items: list[dict]) -> str:
 def run_gui(initial_home: Path) -> int:
     try:
         from PySide6.QtCore import Qt, QUrl
-        from PySide6.QtGui import QAction, QDesktopServices, QFont
+        from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont
         from PySide6.QtWidgets import (
             QApplication,
             QFileDialog,
@@ -825,6 +825,10 @@ def run_gui(initial_home: Path) -> int:
 
             group_font = QFont()
             group_font.setBold(True)
+            group_font.setPointSize(12)
+
+            child_font = QFont()
+            child_font.setPointSize(10)
 
             for cwd, records in ordered_groups:
                 group = QTreeWidgetItem(self.thread_tree)
@@ -833,13 +837,15 @@ def run_gui(initial_home: Path) -> int:
                 group.setFlags(Qt.ItemFlag.ItemIsEnabled)
                 group.setExpanded(True)
                 group.setFont(0, group_font)
+                group.setForeground(0, QBrush(QColor("#f3f5f7")))
+                group.setSizeHint(0, self._size_hint(0, 34))
                 group.setData(0, Qt.ItemDataRole.UserRole, "__group__")
                 group.setData(0, Qt.ItemDataRole.UserRole + 1, cwd)
                 group.setData(0, Qt.ItemDataRole.UserRole + 2, len(records))
 
                 for record in records:
                     child = QTreeWidgetItem(group)
-                    child.setText(0, record.merged_title())
+                    child.setText(0, f"    {record.merged_title()}")
                     child.setToolTip(
                         0,
                         (
@@ -849,6 +855,9 @@ def run_gui(initial_home: Path) -> int:
                         ),
                     )
                     child.setData(0, Qt.ItemDataRole.UserRole, record.thread_id)
+                    child.setFont(0, child_font)
+                    child.setForeground(0, QBrush(QColor("#e7ecef")))
+                    child.setSizeHint(0, self._size_hint(0, 38))
 
             self.thread_tree.expandAll()
 
@@ -868,6 +877,11 @@ def run_gui(initial_home: Path) -> int:
                 if group and group.childCount():
                     return group.child(0)
             return None
+
+        def _size_hint(self, width: int, height: int):
+            from PySide6.QtCore import QSize
+
+            return QSize(width, height)
 
         def group_title_text(self, cwd: str, count: int, expanded: bool) -> str:
             marker = "▾" if expanded else "▸"
