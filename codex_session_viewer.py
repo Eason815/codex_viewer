@@ -206,6 +206,16 @@ def format_display_time(value: str) -> str:
     return updated.strftime("%Y-%m-%d %H:%M")
 
 
+def iso_to_local_display(value: str) -> str:
+    if not value:
+        return ""
+    try:
+        updated = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return value
+    return updated.astimezone().strftime("%Y-%m-%d %H:%M")
+
+
 def apply_inline_code(text: str) -> str:
     return re.sub(
         r"`([^`]+)`",
@@ -314,7 +324,7 @@ def assistant_markdown_to_html(text: str) -> str:
 
         return markdown.markdown(
             text,
-            extensions=["fenced_code", "tables", "sane_lists", "nl2br"],
+            extensions=["fenced_code", "tables", "sane_lists", "nl2br", "codehilite"],
         )
     except Exception:
         return basic_markdown_to_html(text)
@@ -333,7 +343,73 @@ def render_message_body(item: dict) -> str:
 
 def conversation_to_html(meta: dict, items: list[dict]) -> str:
     sections = [
-        "<html><body style='background:#171717;color:#e8e6e3;font-family:Segoe UI,Microsoft YaHei,sans-serif;'>",
+        """
+        <html>
+        <head>
+        <style>
+        body {
+            background: #171717;
+            color: #e8e6e3;
+            font-family: "Segoe UI","Microsoft YaHei",sans-serif;
+        }
+        .assistant-body p { margin: 0 0 12px 0; line-height: 1.75; }
+        .assistant-body h1, .assistant-body h2, .assistant-body h3,
+        .assistant-body h4, .assistant-body h5, .assistant-body h6 {
+            color: #f4f7fa;
+            margin: 14px 0 10px 0;
+            line-height: 1.35;
+        }
+        .assistant-body ul, .assistant-body ol {
+            margin: 0 0 12px 22px;
+            padding: 0;
+        }
+        .assistant-body li { margin: 4px 0; line-height: 1.75; }
+        .assistant-body blockquote {
+            margin: 12px 0;
+            padding: 8px 12px;
+            border-left: 3px solid #4db6ff;
+            background: #1d2328;
+            color: #d6dde6;
+            border-radius: 0 10px 10px 0;
+        }
+        .assistant-body pre {
+            margin: 10px 0 14px 0;
+            padding: 12px 14px;
+            background: #101214;
+            border: 1px solid #2b3137;
+            border-radius: 12px;
+            overflow: auto;
+        }
+        .assistant-body code {
+            background: #101214;
+            color: #d7dee7;
+            padding: 1px 5px;
+            border-radius: 5px;
+            font-family: Consolas, Monaco, monospace;
+        }
+        .assistant-body pre code {
+            background: transparent;
+            padding: 0;
+            border-radius: 0;
+        }
+        .assistant-body table {
+            border-collapse: collapse;
+            margin: 10px 0 14px 0;
+            width: 100%;
+        }
+        .assistant-body th, .assistant-body td {
+            border: 1px solid #2f3338;
+            padding: 8px 10px;
+            text-align: left;
+        }
+        .assistant-body th {
+            background: #1d2328;
+            color: #eef2f5;
+        }
+        </style>
+        </head>
+        <body>
+        """,
         "<div style='margin-bottom:18px;padding:14px 16px;background:#202225;border:1px solid #2f3338;border-radius:14px;'>",
         f"<div><b>Originator:</b> {html.escape(meta.get('originator', ''))}</div>",
         f"<div><b>CLI Version:</b> {html.escape(meta.get('cli_version', ''))}</div>",
@@ -363,7 +439,7 @@ def conversation_to_html(meta: dict, items: list[dict]) -> str:
                     "<div style='margin-bottom:8px;font-size:12px;font-weight:600;"
                     f"color:{role_tag};letter-spacing:0.4px;'>{header}</div>"
                 ),
-                body,
+                f"<div class='assistant-body'>{body}</div>" if not is_user else body,
                 "</div>",
             ]
         )
@@ -374,7 +450,7 @@ def conversation_to_html(meta: dict, items: list[dict]) -> str:
 def run_gui(initial_home: Path) -> int:
     try:
         from PySide6.QtCore import Qt, QUrl
-        from PySide6.QtGui import QAction, QDesktopServices
+        from PySide6.QtGui import QAction, QDesktopServices, QFont
         from PySide6.QtWidgets import (
             QApplication,
             QFileDialog,
@@ -388,6 +464,7 @@ def run_gui(initial_home: Path) -> int:
             QSplitter,
             QStatusBar,
             QTextBrowser,
+            QToolButton,
             QTreeWidget,
             QTreeWidgetItem,
             QVBoxLayout,
@@ -419,9 +496,10 @@ def run_gui(initial_home: Path) -> int:
             self.thread_tree = QTreeWidget()
             self.thread_tree.setColumnCount(1)
             self.thread_tree.setHeaderHidden(True)
-            self.thread_tree.setIndentation(14)
-            self.thread_tree.setRootIsDecorated(True)
+            self.thread_tree.setIndentation(0)
+            self.thread_tree.setRootIsDecorated(False)
             self.thread_tree.setUniformRowHeights(True)
+            self.thread_tree.setAnimated(False)
 
             self.title_label = QLabel("请选择左侧 session")
             self.title_label.setObjectName("TitleLabel")
@@ -447,6 +525,13 @@ def run_gui(initial_home: Path) -> int:
             self.conversation_text = QTextBrowser()
             self.conversation_text.setOpenExternalLinks(False)
             self.conversation_text.setOpenLinks(False)
+
+            self.details_panel = QWidget()
+            self.details_toggle = QToolButton()
+            self.details_toggle.setText("Hide Details")
+            self.details_toggle.setCheckable(True)
+            self.details_toggle.setChecked(True)
+            self.details_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
 
             self.status = QStatusBar()
             self.setStatusBar(self.status)
@@ -512,13 +597,25 @@ def run_gui(initial_home: Path) -> int:
             hero_layout = QVBoxLayout(hero)
             hero_layout.setContentsMargins(18, 16, 18, 16)
             hero_layout.setSpacing(8)
-            hero_layout.addWidget(self.title_label)
-            hero_layout.addWidget(self.subtitle_label)
-            hero_layout.addWidget(self._meta_row("Updated", self.updated_label))
-            hero_layout.addWidget(self._meta_row("CWD", self.cwd_label))
-            hero_layout.addWidget(self._meta_row("Thread ID", self.id_label))
-            hero_layout.addWidget(self._meta_row("Rollout", self.rollout_label))
-            hero_layout.addWidget(self._meta_row("Title History", self.titles_label))
+
+            hero_header = QHBoxLayout()
+            hero_text = QVBoxLayout()
+            hero_text.setSpacing(8)
+            hero_text.addWidget(self.title_label)
+            hero_text.addWidget(self.subtitle_label)
+            hero_header.addLayout(hero_text, stretch=1)
+            hero_header.addWidget(self.details_toggle, alignment=Qt.AlignmentFlag.AlignTop)
+            hero_layout.addLayout(hero_header)
+
+            details_layout = QVBoxLayout(self.details_panel)
+            details_layout.setContentsMargins(0, 0, 0, 0)
+            details_layout.setSpacing(6)
+            details_layout.addWidget(self._meta_row("Updated", self.updated_label))
+            details_layout.addWidget(self._meta_row("CWD", self.cwd_label))
+            details_layout.addWidget(self._meta_row("Thread ID", self.id_label))
+            details_layout.addWidget(self._meta_row("Rollout", self.rollout_label))
+            details_layout.addWidget(self._meta_row("Title History", self.titles_label))
+            hero_layout.addWidget(self.details_panel)
             main_layout.addWidget(hero)
 
             conversation_card = QFrame()
@@ -554,6 +651,8 @@ def run_gui(initial_home: Path) -> int:
         def _wire_signals(self) -> None:
             self.search_input.textChanged.connect(self.apply_filters)
             self.thread_tree.itemSelectionChanged.connect(self.on_select_thread)
+            self.thread_tree.itemClicked.connect(self.on_tree_item_clicked)
+            self.details_toggle.toggled.connect(self.on_toggle_details)
 
         def _apply_styles(self) -> None:
             self.setStyleSheet(
@@ -642,11 +741,28 @@ def run_gui(initial_home: Path) -> int:
                 }
                 QTreeWidget::item {
                     border-radius: 10px;
-                    padding: 10px 12px;
+                    padding: 10px 14px;
                     margin: 1px 0;
                 }
                 QTreeWidget::item:selected {
                     background: #26333a;
+                }
+                QTreeWidget::item:hover {
+                    background: #213038;
+                }
+                QTreeWidget::branch {
+                    background: transparent;
+                    border: none;
+                }
+                QToolButton {
+                    background: #232a30;
+                    color: #eef2f5;
+                    border: 1px solid #313942;
+                    border-radius: 10px;
+                    padding: 7px 12px;
+                }
+                QToolButton:hover {
+                    background: #2a333a;
                 }
                 QTextBrowser {
                     background: transparent;
@@ -707,20 +823,30 @@ def run_gui(initial_home: Path) -> int:
                 reverse=True,
             )
 
+            group_font = QFont()
+            group_font.setBold(True)
+
             for cwd, records in ordered_groups:
                 group = QTreeWidgetItem(self.thread_tree)
-                group.setText(0, f"{group_label_for_cwd(cwd)}  ({len(records)})")
+                group.setText(0, self.group_title_text(cwd, len(records), True))
                 group.setToolTip(0, cwd)
                 group.setFlags(Qt.ItemFlag.ItemIsEnabled)
                 group.setExpanded(True)
+                group.setFont(0, group_font)
+                group.setData(0, Qt.ItemDataRole.UserRole, "__group__")
+                group.setData(0, Qt.ItemDataRole.UserRole + 1, cwd)
+                group.setData(0, Qt.ItemDataRole.UserRole + 2, len(records))
 
                 for record in records:
                     child = QTreeWidgetItem(group)
-                    time_text = "archived" if record.archived else format_display_time(record.updated_at)
-                    child.setText(0, f"{record.merged_title()}    {time_text}")
+                    child.setText(0, record.merged_title())
                     child.setToolTip(
                         0,
-                        f"{record.merged_title()}\n{time_text}\n{record.cwd}\n{record.thread_id}",
+                        (
+                            f"{record.merged_title()}\n"
+                            f"{'archived' if record.archived else format_display_time(record.updated_at)}\n"
+                            f"{record.cwd}\n{record.thread_id}"
+                        ),
                     )
                     child.setData(0, Qt.ItemDataRole.UserRole, record.thread_id)
 
@@ -742,6 +868,10 @@ def run_gui(initial_home: Path) -> int:
                 if group and group.childCount():
                     return group.child(0)
             return None
+
+        def group_title_text(self, cwd: str, count: int, expanded: bool) -> str:
+            marker = "▾" if expanded else "▸"
+            return f"{marker}  {group_label_for_cwd(cwd)} ({count})"
 
         def current_record(self) -> ThreadRecord | None:
             item = self.thread_tree.currentItem()
@@ -766,6 +896,20 @@ def run_gui(initial_home: Path) -> int:
                 "</body></html>"
             )
 
+        def on_tree_item_clicked(self, item: QTreeWidgetItem, _column: int) -> None:
+            marker = item.data(0, Qt.ItemDataRole.UserRole)
+            if marker != "__group__":
+                return
+            new_state = not item.isExpanded()
+            item.setExpanded(new_state)
+            cwd = item.data(0, Qt.ItemDataRole.UserRole + 1) or ""
+            count = item.data(0, Qt.ItemDataRole.UserRole + 2) or item.childCount()
+            item.setText(0, self.group_title_text(cwd, int(count), new_state))
+
+        def on_toggle_details(self, checked: bool) -> None:
+            self.details_panel.setVisible(checked)
+            self.details_toggle.setText("Hide Details" if checked else "Show Details")
+
         def on_select_thread(self) -> None:
             record = self.current_record()
             if not record:
@@ -776,7 +920,7 @@ def run_gui(initial_home: Path) -> int:
             if record.archived:
                 subtitle_bits.append("archived")
             self.subtitle_label.setText(" / ".join(subtitle_bits))
-            self.updated_label.setText(format_display_time(record.updated_at))
+            self.updated_label.setText(iso_to_local_display(record.updated_at))
             self.cwd_label.setText(record.cwd)
             self.id_label.setText(record.thread_id)
             self.rollout_label.setText(record.rollout_path or "(not found)")
