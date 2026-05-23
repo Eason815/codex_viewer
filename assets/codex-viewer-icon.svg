@@ -1,0 +1,26 @@
+<svg width="256" height="256" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="#10181E"/>
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="url(#bgGlow)"/>
+  <rect x="42" y="46" width="54" height="164" rx="22" fill="#16303B"/>
+  <rect x="52" y="60" width="9" height="50" rx="4.5" fill="#2FE6FF"/>
+  <rect x="72" y="64" width="112" height="26" rx="13" fill="#243640"/>
+  <rect x="72" y="104" width="142" height="22" rx="11" fill="#1E2D36"/>
+  <rect x="72" y="140" width="126" height="22" rx="11" fill="#1E2D36"/>
+  <rect x="72" y="176" width="96" height="22" rx="11" fill="#1E2D36"/>
+  <rect x="104" y="84" width="108" height="88" rx="24" fill="url(#cardGlow)" stroke="#375565" stroke-width="3"/>
+  <path d="M124 112C124 104.268 130.268 98 138 98H184C191.732 98 198 104.268 198 112V132C198 139.732 191.732 146 184 146H160.5L144.5 160V146H138C130.268 146 124 139.732 124 132V112Z" fill="#2FE6FF"/>
+  <path d="M140 112H182" stroke="#0E2229" stroke-width="8" stroke-linecap="round"/>
+  <path d="M140 126H170" stroke="#0E2229" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="192" cy="186" r="18" fill="#8FF0B7"/>
+  <path d="M184 186L190 192L202 180" stroke="#10301E" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <defs>
+    <radialGradient id="bgGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(190 50) rotate(120) scale(220 220)">
+      <stop stop-color="#173545"/>
+      <stop offset="1" stop-color="#10181E"/>
+    </radialGradient>
+    <linearGradient id="cardGlow" x1="104" y1="84" x2="212" y2="172" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#233843"/>
+      <stop offset="1" stop-color="#17252E"/>
+    </linearGradient>
+  </defs>
+</svg>

@@ -1,4 +1,5 @@
 import argparse
+import ctypes
 import html
 import json
 import os
@@ -12,6 +13,26 @@ from pathlib import Path
 INDEX_LINE_RE = re.compile(
     r'"id":"(?P<id>[^"]+)".*?"thread_name":"(?P<name>.*?)".*?"updated_at":"(?P<updated>[^"]+)"'
 )
+
+UI_FONT_CANDIDATES = [
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    "Segoe UI",
+    "PingFang SC",
+    "SimSun",
+    "Arial",
+]
+CODE_FONT_CANDIDATES = [
+    "Cascadia Mono",
+    "Consolas",
+    "JetBrains Mono",
+    "Cascadia Code",
+    "Courier New",
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+]
+UI_FONT_STACK = '"Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"'
+CODE_FONT_STACK = '"Cascadia Mono", "Consolas", "Microsoft YaHei UI", "Microsoft YaHei"'
 
 
 @dataclass
@@ -33,6 +54,28 @@ def default_codex_home() -> Path:
     if env:
         return Path(env)
     return Path.home() / ".codex"
+
+
+def app_root() -> Path:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)  # type: ignore[attr-defined]
+    return Path(__file__).resolve().parent
+
+
+def resource_path(*parts: str) -> Path:
+    return app_root().joinpath(*parts)
+
+
+def find_app_icon() -> Path | None:
+    candidates = [
+        resource_path("assets", "codex-viewer.ico"),
+        resource_path("assets", "codex-viewer-256.png"),
+        resource_path("assets", "codex-viewer-128.png"),
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return None
 
 
 def parse_iso_sort_key(value: str) -> tuple[int, str]:
@@ -216,12 +259,19 @@ def iso_to_local_display(value: str) -> str:
     return updated.astimezone().strftime("%Y-%m-%d %H:%M")
 
 
+def css_font_stack_from_candidates(candidates: list[str], available: set[str]) -> str:
+    chosen = [name for name in candidates if name in available]
+    if not chosen:
+        chosen = candidates[:1]
+    return ", ".join(f'"{name}"' for name in chosen)
+
+
 def apply_inline_code(text: str) -> str:
     return re.sub(
         r"`([^`]+)`",
         lambda m: (
             "<code style='background:#101214;color:#d7dee7;padding:1px 5px;border-radius:5px;"
-            "font-family:Consolas,Monaco,monospace;'>"
+            f"font-family:{CODE_FONT_STACK};'>"
             + html.escape(m.group(1))
             + "</code>"
         ),
@@ -266,7 +316,7 @@ def basic_markdown_to_html(text: str) -> str:
                         f"<div style='color:#7aa2f7;font-size:12px;margin-bottom:8px;'>{html.escape(code_lang)}</div>"
                     )
                 parts.append(
-                    "<code style='font-family:Consolas,Monaco,monospace;color:#d8dee9;'>"
+                    f"<code style='font-family:{CODE_FONT_STACK};color:#d8dee9;'>"
                 )
             else:
                 parts.append("</code></pre>")
@@ -322,23 +372,46 @@ def assistant_markdown_to_html(text: str) -> str:
     try:
         import markdown  # type: ignore
 
-        return markdown.markdown(
+        rendered = markdown.markdown(
             text,
             extensions=["fenced_code", "tables", "sane_lists", "nl2br", "codehilite"],
         )
+        return enhance_task_list_html(rendered)
     except Exception:
-        return basic_markdown_to_html(text)
+        return enhance_task_list_html(basic_markdown_to_html(text))
+
+
+def enhance_task_list_html(rendered_html: str) -> str:
+    rendered_html = re.sub(
+        r"<li>\s*\[ \]\s*(.*?)</li>",
+        (
+            "<li class='task-item'>"
+            "<span class='task-box task-open'></span>"
+            "<span class='task-text'>\\1</span>"
+            "</li>"
+        ),
+        rendered_html,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    rendered_html = re.sub(
+        r"<li>\s*\[(x|X)\]\s*(.*?)</li>",
+        (
+            "<li class='task-item'>"
+            "<span class='task-box task-done'>✓</span>"
+            "<span class='task-text task-done-text'>\\2</span>"
+            "</li>"
+        ),
+        rendered_html,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    return rendered_html
 
 
 def render_message_body(item: dict) -> str:
     role = item["role"].lower()
     if role == "assistant":
         return assistant_markdown_to_html(item["text"])
-    return (
-        "<div style='font-size:14px;line-height:1.7;'>"
-        + html.escape(item["text"]).replace("\n", "<br>")
-        + "</div>"
-    )
+    return html.escape(item["text"])
 
 
 def conversation_to_html(meta: dict, items: list[dict]) -> str:
@@ -346,11 +419,65 @@ def conversation_to_html(meta: dict, items: list[dict]) -> str:
         """
         <html>
         <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <style>
         body {
             background: #171717;
             color: #e8e6e3;
-            font-family: "Segoe UI","Microsoft YaHei",sans-serif;
+            font-family: """ + UI_FONT_STACK + """;
+            margin: 0;
+            padding: 0;
+        }
+        .page {
+            padding: 14px 18px 24px 18px;
+        }
+        .meta-card {
+            margin: 0 0 18px 0;
+            padding: 14px 16px;
+            background: #202225;
+            border: 1px solid #2f3338;
+            border-radius: 14px;
+            color: #c7d0d8;
+        }
+        .meta-card div { margin: 2px 0; }
+        .message-row {
+            display: flex;
+            margin: 0 0 16px 0;
+        }
+        .message-row.user { justify-content: flex-end; }
+        .message-row.assistant { justify-content: flex-start; }
+        .message-bubble {
+            max-width: 82%;
+            border-radius: 18px;
+            border: 1px solid #2f3338;
+            overflow: hidden;
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+        }
+        .message-row.user .message-bubble {
+            background: linear-gradient(180deg, #133f5a 0%, #11354c 100%);
+            border-color: #255673;
+        }
+        .message-row.assistant .message-bubble {
+            background: #23262a;
+        }
+        .message-meta {
+            padding: 10px 14px 0 14px;
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: 0.3px;
+        }
+        .message-row.user .message-meta { color: #7fd1ff; }
+        .message-row.assistant .message-meta { color: #7fdc93; }
+        .message-content {
+            padding: 10px 14px 14px 14px;
+            font-size: 14px;
+            line-height: 1.78;
+            color: #eef2f5;
+        }
+        .user-body {
+            white-space: pre-wrap;
+            word-break: break-word;
         }
         .assistant-body p { margin: 0 0 12px 0; line-height: 1.75; }
         .assistant-body h1, .assistant-body h2, .assistant-body h3,
@@ -366,51 +493,130 @@ def conversation_to_html(meta: dict, items: list[dict]) -> str:
         .assistant-body li { margin: 4px 0; line-height: 1.75; }
         .assistant-body blockquote {
             margin: 12px 0;
-            padding: 8px 12px;
-            border-left: 3px solid #4db6ff;
-            background: #1d2328;
+            padding: 10px 14px;
+            border-left: 4px solid #4db6ff;
+            background: linear-gradient(180deg, #1b2329 0%, #1a2026 100%);
             color: #d6dde6;
-            border-radius: 0 10px 10px 0;
+            border-radius: 0 12px 12px 0;
         }
+        .assistant-body blockquote p:last-child { margin-bottom: 0; }
         .assistant-body pre {
             margin: 10px 0 14px 0;
-            padding: 12px 14px;
-            background: #101214;
+            padding: 14px 16px;
+            background: linear-gradient(180deg, #111315 0%, #0d0f11 100%);
             border: 1px solid #2b3137;
-            border-radius: 12px;
+            border-radius: 14px;
             overflow: auto;
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.02);
         }
         .assistant-body code {
             background: #101214;
             color: #d7dee7;
             padding: 1px 5px;
             border-radius: 5px;
-            font-family: Consolas, Monaco, monospace;
+            font-family: """ + CODE_FONT_STACK + """;
+        }
+        .assistant-body a {
+            color: #8cc9ff;
+            text-decoration: none;
+            border-bottom: 1px solid rgba(140, 201, 255, 0.35);
+            padding-bottom: 1px;
+        }
+        .assistant-body a:hover {
+            color: #b8deff;
+            border-bottom-color: rgba(184, 222, 255, 0.75);
+        }
+        .assistant-body a[href^="http"]::after,
+        .assistant-body a[href^="https"]::after {
+            content: " ↗";
+            font-size: 0.92em;
+            color: #91c8ff;
         }
         .assistant-body pre code {
             background: transparent;
             padding: 0;
             border-radius: 0;
         }
+        .assistant-body .codehilite {
+            margin: 10px 0 14px 0;
+            border: 1px solid #2b3137;
+            border-radius: 14px;
+            overflow: auto;
+            background: #0d0f11;
+        }
+        .assistant-body .codehilite pre {
+            margin: 0;
+            border: none;
+            border-radius: 0;
+            background: transparent;
+            box-shadow: none;
+        }
         .assistant-body table {
-            border-collapse: collapse;
+            border-collapse: separate;
+            border-spacing: 0;
             margin: 10px 0 14px 0;
             width: 100%;
+            overflow: hidden;
+            border-radius: 12px;
         }
         .assistant-body th, .assistant-body td {
-            border: 1px solid #2f3338;
+            border-right: 1px solid #2f3338;
+            border-bottom: 1px solid #2f3338;
             padding: 8px 10px;
             text-align: left;
+        }
+        .assistant-body th:first-child, .assistant-body td:first-child {
+            border-left: 1px solid #2f3338;
+        }
+        .assistant-body tr:first-child th {
+            border-top: 1px solid #2f3338;
         }
         .assistant-body th {
             background: #1d2328;
             color: #eef2f5;
         }
+        .assistant-body tr:nth-child(even) td { background: #1b1f23; }
+        .assistant-body tr:nth-child(odd) td { background: #20252a; }
+        .assistant-body hr {
+            border: none;
+            border-top: 1px solid #2f3338;
+            margin: 16px 0;
+        }
+        .assistant-body .task-item {
+            list-style: none;
+            margin-left: -18px;
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+        }
+        .assistant-body .task-box {
+            width: 16px;
+            height: 16px;
+            border-radius: 5px;
+            border: 1px solid #587186;
+            background: #162028;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 12px;
+            line-height: 1;
+            margin-top: 4px;
+            flex: 0 0 16px;
+        }
+        .assistant-body .task-open { color: transparent; }
+        .assistant-body .task-done {
+            background: #143c2a;
+            border-color: #2e8b57;
+            color: #8ef0b5;
+        }
+        .assistant-body .task-text { flex: 1; }
+        .assistant-body .task-done-text { color: #b8c6cf; }
         </style>
         </head>
         <body>
+        <div class='page'>
         """,
-        "<div style='margin-bottom:18px;padding:14px 16px;background:#202225;border:1px solid #2f3338;border-radius:14px;'>",
+        "<div class='meta-card'>",
         f"<div><b>Originator:</b> {html.escape(meta.get('originator', ''))}</div>",
         f"<div><b>CLI Version:</b> {html.escape(meta.get('cli_version', ''))}</div>",
         f"<div><b>Source:</b> {html.escape(meta.get('source', ''))}</div>",
@@ -423,34 +629,33 @@ def conversation_to_html(meta: dict, items: list[dict]) -> str:
     for item in items:
         role = item["role"].lower()
         is_user = role == "user"
-        role_bg = "#11354c" if is_user else "#23262a"
-        role_tag = "#4db6ff" if is_user else "#7fdc93"
         header = f"[{html.escape(item['timestamp'])}] {role.upper()}"
         if item["phase"]:
             header += f" ({html.escape(item['phase'])})"
         body = render_message_body(item)
         sections.extend(
             [
+                f"<div class='message-row {'user' if is_user else 'assistant'}'>",
+                "<div class='message-bubble'>",
+                f"<div class='message-meta'>{header}</div>",
                 (
-                    "<div style='margin-bottom:14px;padding:14px 16px;"
-                    f"background:{role_bg};border:1px solid #2f3338;border-radius:14px;'>"
+                    f"<div class='message-content assistant-body'>{body}</div>"
+                    if not is_user
+                    else f"<div class='message-content user-body'>{body}</div>"
                 ),
-                (
-                    "<div style='margin-bottom:8px;font-size:12px;font-weight:600;"
-                    f"color:{role_tag};letter-spacing:0.4px;'>{header}</div>"
-                ),
-                f"<div class='assistant-body'>{body}</div>" if not is_user else body,
+                "</div>",
                 "</div>",
             ]
         )
-    sections.append("</body></html>")
+    sections.append("</div></body></html>")
     return "".join(sections)
 
 
 def run_gui(initial_home: Path) -> int:
+    global UI_FONT_STACK, CODE_FONT_STACK
     try:
         from PySide6.QtCore import Qt, QUrl
-        from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont
+        from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QIcon
         from PySide6.QtWidgets import (
             QApplication,
             QFileDialog,
@@ -470,6 +675,17 @@ def run_gui(initial_home: Path) -> int:
             QVBoxLayout,
             QWidget,
         )
+        from PySide6.QtGui import QFontDatabase
+        try:
+            from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
+            from PySide6.QtWebEngineWidgets import QWebEngineView
+
+            web_engine_available = True
+        except ImportError:
+            QWebEngineView = None  # type: ignore[assignment]
+            QWebEnginePage = None  # type: ignore[assignment]
+            QWebEngineSettings = None  # type: ignore[assignment]
+            web_engine_available = False
     except ImportError:
         print(
             "PySide6 is not installed in this Python environment.\n"
@@ -479,11 +695,42 @@ def run_gui(initial_home: Path) -> int:
         )
         return 1
 
+    app = QApplication(sys.argv)
+    available_fonts = set(QFontDatabase.families())
+    UI_FONT_STACK = css_font_stack_from_candidates(UI_FONT_CANDIDATES, available_fonts)
+    CODE_FONT_STACK = css_font_stack_from_candidates(CODE_FONT_CANDIDATES, available_fonts)
+    ui_font_name = next(
+        (name for name in UI_FONT_CANDIDATES if name in available_fonts),
+        UI_FONT_CANDIDATES[0],
+    )
+    code_font_name = next(
+        (name for name in CODE_FONT_CANDIDATES if name in available_fonts),
+        CODE_FONT_CANDIDATES[0],
+    )
+    icon_path = find_app_icon()
+    app_icon = QIcon(str(icon_path)) if icon_path else QIcon()
+
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Eason.CodexSessionViewer")
+    except Exception:
+        pass
+
+    if web_engine_available:
+        class ExternalLinkPage(QWebEnginePage):  # type: ignore[misc,valid-type]
+            def acceptNavigationRequest(self, url, navigation_type, is_main_frame):
+                if navigation_type == QWebEnginePage.NavigationType.NavigationTypeLinkClicked:
+                    if url.scheme() in {"http", "https", "mailto"}:
+                        QDesktopServices.openUrl(url)
+                        return False
+                return super().acceptNavigationRequest(url, navigation_type, is_main_frame)
+
     class SessionViewerWindow(QMainWindow):
         def __init__(self, home: Path):
             super().__init__()
             self.setWindowTitle("Codex Session Viewer")
             self.resize(1560, 940)
+            if not app_icon.isNull():
+                self.setWindowIcon(app_icon)
 
             self.all_threads: list[ThreadRecord] = []
             self.filtered_threads: list[ThreadRecord] = []
@@ -522,9 +769,30 @@ def run_gui(initial_home: Path) -> int:
                 label.setWordWrap(True)
                 label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
-            self.conversation_text = QTextBrowser()
-            self.conversation_text.setOpenExternalLinks(False)
-            self.conversation_text.setOpenLinks(False)
+            self.use_web_engine = web_engine_available
+            if self.use_web_engine:
+                self.conversation_text = QWebEngineView()  # type: ignore[assignment]
+                self.conversation_text.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
+                self.conversation_text.setPage(ExternalLinkPage(self.conversation_text))
+                self.conversation_text.page().linkHovered.connect(self.on_link_hovered)
+                settings = self.conversation_text.settings()
+                if QWebEngineSettings is not None:
+                    settings.setAttribute(
+                        QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True
+                    )
+                    settings.setAttribute(
+                        QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False
+                    )
+                    settings.setAttribute(
+                        QWebEngineSettings.WebAttribute.ErrorPageEnabled, True
+                    )
+            else:
+                self.conversation_text = QTextBrowser()
+                self.conversation_text.setOpenExternalLinks(False)
+                self.conversation_text.setOpenLinks(False)
+                self.conversation_text.setFont(QFont(ui_font_name, 10))
+                self.conversation_text.document().setDefaultFont(QFont(ui_font_name, 10))
+                self.conversation_text.highlighted.connect(self.on_link_hovered)
 
             self.details_panel = QWidget()
             self.details_toggle = QToolButton()
@@ -535,6 +803,8 @@ def run_gui(initial_home: Path) -> int:
 
             self.status = QStatusBar()
             self.setStatusBar(self.status)
+            self.base_status_message = "Ready"
+            self.status.showMessage(self.base_status_message)
 
             self._build_ui()
             self._wire_signals()
@@ -648,6 +918,16 @@ def run_gui(initial_home: Path) -> int:
             layout.addWidget(value_label, stretch=1)
             return row
 
+        def set_status_message(self, message: str) -> None:
+            self.base_status_message = message
+            self.status.showMessage(message)
+
+        def _set_conversation_html(self, content: str) -> None:
+            if self.use_web_engine:
+                self.conversation_text.setHtml(content)  # type: ignore[union-attr]
+            else:
+                self.conversation_text.setHtml(content)
+
         def _wire_signals(self) -> None:
             self.search_input.textChanged.connect(self.apply_filters)
             self.thread_tree.itemSelectionChanged.connect(self.on_select_thread)
@@ -660,6 +940,7 @@ def run_gui(initial_home: Path) -> int:
                 QMainWindow {
                     background: #171717;
                     color: #e7e7e7;
+                    font-family: __UI_FONT_STACK__;
                 }
                 QStatusBar {
                     background: #111315;
@@ -769,8 +1050,14 @@ def run_gui(initial_home: Path) -> int:
                     border: none;
                     padding: 14px;
                     color: #e7ecef;
+                    font-family: __UI_FONT_STACK__;
+                }
+                QWebEngineView {
+                    background: transparent;
+                    border: none;
                 }
                 """
+                .replace("__UI_FONT_STACK__", UI_FONT_STACK)
             )
 
         def choose_home(self) -> None:
@@ -790,11 +1077,11 @@ def run_gui(initial_home: Path) -> int:
                 self.thread_by_id = {record.thread_id: record for record in self.all_threads}
             except Exception as exc:
                 QMessageBox.critical(self, "Load Failed", str(exc))
-                self.status.showMessage(f"Load failed: {exc}")
+                self.set_status_message(f"Load failed: {exc}")
                 return
 
             self.apply_filters()
-            self.status.showMessage(f"Loaded {len(self.all_threads)} threads from {codex_home}")
+            self.set_status_message(f"Loaded {len(self.all_threads)} threads from {codex_home}")
 
         def apply_filters(self) -> None:
             query = self.search_input.text().strip().lower()
@@ -827,8 +1114,7 @@ def run_gui(initial_home: Path) -> int:
             group_font.setBold(True)
             group_font.setPointSize(12)
 
-            child_font = QFont()
-            child_font.setPointSize(10)
+            child_font = QFont(ui_font_name, 10)
 
             for cwd, records in ordered_groups:
                 group = QTreeWidgetItem(self.thread_tree)
@@ -867,7 +1153,7 @@ def run_gui(initial_home: Path) -> int:
             else:
                 self.clear_thread_details()
 
-            self.status.showMessage(
+            self.set_status_message(
                 f"Showing {len(self.filtered_threads)} / {len(self.all_threads)} threads"
             )
 
@@ -904,7 +1190,7 @@ def run_gui(initial_home: Path) -> int:
             self.id_label.setText("")
             self.rollout_label.setText("")
             self.titles_label.setText("")
-            self.conversation_text.setHtml(
+            self._set_conversation_html(
                 "<html><body style='background:#171717;color:#9ea7b3;font-family:Segoe UI,Microsoft YaHei,sans-serif;'>"
                 "<div style='padding:20px;'>选择左侧一个 thread 后，这里会显示会话详情与对话内容。</div>"
                 "</body></html>"
@@ -924,6 +1210,13 @@ def run_gui(initial_home: Path) -> int:
             self.details_panel.setVisible(checked)
             self.details_toggle.setText("Hide Details" if checked else "Show Details")
 
+        def on_link_hovered(self, url) -> None:
+            text = str(url).strip()
+            if text:
+                self.status.showMessage(text)
+            else:
+                self.status.showMessage(self.base_status_message)
+
         def on_select_thread(self) -> None:
             record = self.current_record()
             if not record:
@@ -941,7 +1234,7 @@ def run_gui(initial_home: Path) -> int:
             self.titles_label.setText(" | ".join(record.titles))
 
             if not record.rollout_path:
-                self.conversation_text.setHtml(
+                self._set_conversation_html(
                     "<html><body style='background:#171717;color:#9ea7b3;'>"
                     "<div style='padding:20px;'>No rollout file found for this thread.</div>"
                     "</body></html>"
@@ -951,14 +1244,14 @@ def run_gui(initial_home: Path) -> int:
             try:
                 meta, items = extract_conversation_items(Path(record.rollout_path))
             except Exception as exc:
-                self.conversation_text.setHtml(
+                self._set_conversation_html(
                     "<html><body style='background:#171717;color:#ff9d8f;'>"
                     f"<div style='padding:20px;'>Failed to read rollout: {html.escape(str(exc))}</div>"
                     "</body></html>"
                 )
                 return
 
-            self.conversation_text.setHtml(conversation_to_html(meta, items))
+            self._set_conversation_html(conversation_to_html(meta, items))
 
         def open_rollout_file(self) -> None:
             record = self.current_record()
@@ -977,7 +1270,9 @@ def run_gui(initial_home: Path) -> int:
                     f"Could not open rollout file:\n{record.rollout_path}",
                 )
 
-    app = QApplication(sys.argv)
+    app.setFont(QFont(ui_font_name, 10))
+    if not app_icon.isNull():
+        app.setWindowIcon(app_icon)
     window = SessionViewerWindow(initial_home)
     window.show()
     return app.exec()
